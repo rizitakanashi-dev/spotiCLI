@@ -144,7 +144,7 @@ Tests use httptest servers, real temporary SQLite databases and generated sine-w
 
 For executable end-to-end checks using cached Spotify-shaped fixtures and generated CC0 audio, run `python3 tests/executable_smoke.py`. For terminal interaction checks, install `pexpect`, `pyte` and `Pillow` from `tests/requirements-smoke.txt`, then run `python3 tests/tui_smoke.py` and `python3 tests/tui_pipeline_smoke.py`. These scripts use a temporary config directory and make no live API calls.
 
-See [architecture](docs/architecture.md), [configuration](docs/configuration.md), [Spotify access](docs/spotify.md), and [verification evidence](docs/verification.md).
+See [architecture](docs/architecture.md), [configuration](docs/configuration.md), [authorized audio sources](docs/audio-sources.md), [troubleshooting](docs/troubleshooting.md), [Spotify access](docs/spotify.md), and [verification evidence](docs/verification.md).
 
 ## Limitations
 

@@ -79,6 +79,17 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 	if u.Scheme != base.Scheme || u.Host != base.Host || u.User != nil {
 		return fmt.Errorf("rejected foreign Spotify pagination URL")
 	}
+	client := *c.HTTP
+	previous := client.CheckRedirect
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 10 || req.URL.Scheme != base.Scheme || req.URL.Host != base.Host || req.URL.User != nil {
+			return fmt.Errorf("rejected foreign Spotify redirect or redirect limit")
+		}
+		if previous != nil {
+			return previous(req, via)
+		}
+		return nil
+	}
 	token, err := c.Tokens.AccessToken(ctx)
 	if err != nil {
 		return err
@@ -99,7 +110,7 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Accept", "application/json")
-		resp, err := c.HTTP.Do(req)
+		resp, err := client.Do(req)
 		if err != nil {
 			cancel()
 			return fmt.Errorf("Spotify request failed: %w", err)
@@ -139,6 +150,9 @@ func (c *Client) get(ctx context.Context, path string, out any) error {
 		delay := time.Duration(1<<attempt) * 250 * time.Millisecond
 		if value := resp.Header.Get("Retry-After"); value != "" {
 			if secs, e := strconv.Atoi(value); e == nil && secs >= 0 {
+				if secs > 120 {
+					return apiErr
+				}
 				delay = time.Duration(secs) * time.Second
 			} else if date, e := http.ParseTime(value); e == nil {
 				delay = time.Until(date)

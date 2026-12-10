@@ -28,7 +28,13 @@ func Sanitize(s string) string {
 	return s
 }
 func publish(tmp, dest string, overwrite bool) (string, error) {
+	return publishTracked(tmp, dest, overwrite, func(string) error { return nil })
+}
+func publishTracked(tmp, dest string, overwrite bool, before func(string) error) (string, error) {
 	if overwrite {
+		if err := before(dest); err != nil {
+			return "", err
+		}
 		if err := os.Rename(tmp, dest); err != nil {
 			return "", err
 		}
@@ -40,6 +46,9 @@ func publish(tmp, dest string, overwrite bool) (string, error) {
 		path := dest
 		if n > 1 {
 			path = fmt.Sprintf("%s (%d)%s", stem, n, ext)
+		}
+		if err := before(path); err != nil {
+			return "", err
 		}
 		if err := os.Link(tmp, path); err == nil {
 			if err := os.Remove(tmp); err != nil {

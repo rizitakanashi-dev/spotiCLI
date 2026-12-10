@@ -196,3 +196,34 @@ func TestRejectForeignPagination(t *testing.T) {
 		t.Fatal("accepted foreign next URL")
 	}
 }
+
+func TestClientRejectsForeignRedirect(t *testing.T) {
+	var leaked atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { leaked.Add(1); fmt.Fprint(w, `{"id":"x"}`) }))
+	defer target.Close()
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, target.URL, 307) }))
+	defer s.Close()
+	c := NewClient(s.Client(), StaticToken("private-token"), nil, "ID")
+	c.BaseURL = s.URL
+	_, err := c.Resolve(context.Background(), models.ResourceRef{Kind: "track", ID: "x"}, "all")
+	if err == nil || leaked.Load() != 0 {
+		t.Fatalf("redirect contacted foreign origin %d times, err=%v", leaked.Load(), err)
+	}
+}
+func TestRetryAfterOverflowDoesNotCauseImmediateRetries(t *testing.T) {
+	var calls atomic.Int32
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Retry-After", "9223372036854775807")
+		w.WriteHeader(429)
+	}))
+	defer s.Close()
+	c := NewClient(s.Client(), StaticToken("token"), nil, "ID")
+	c.BaseURL = s.URL
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_, err := c.Resolve(ctx, models.ResourceRef{Kind: "track", ID: "x"}, "all")
+	if err == nil || calls.Load() != 1 {
+		t.Fatalf("requests=%d err=%v", calls.Load(), err)
+	}
+}

@@ -68,12 +68,18 @@ func (m *Manifest) Search(ctx context.Context, t models.Track) ([]AudioCandidate
 		if src == "" {
 			continue
 		}
-		out = append(out, AudioCandidate{ID: fmt.Sprint(i), Provider: "manifest", URL: src, License: e.License, Attribution: e.Attribution, DownloadAllowed: true})
+		candidate := AudioCandidate{ID: fmt.Sprint(i), Provider: "manifest", URL: src, License: e.License, Attribution: e.Attribution, DownloadAllowed: true}
+		if candidate.Valid() {
+			out = append(out, candidate)
+		}
+	}
+	if len(out) > 1 {
+		return nil, ErrAmbiguous
 	}
 	return out, nil
 }
 func (m *Manifest) Download(ctx context.Context, c AudioCandidate, out string) error {
-	if c.Provider != "manifest" || !c.DownloadAllowed || c.License == "" {
+	if c.Provider != "manifest" || !c.Valid() {
 		return ErrUnavailable
 	}
 	if filepath.IsAbs(c.URL) {

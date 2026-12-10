@@ -8,14 +8,15 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/rizi/spoticli/internal/models"
 )
 
 var ErrUnavailable = errors.New("no authorized audio source available")
+var ErrAmbiguous = errors.New("ambiguous authorized audio sources; provide one explicit licensed manifest mapping")
 
 type AudioCandidate struct {
 	ID              string `json:"id"`
@@ -29,6 +30,18 @@ type AudioSource interface {
 	Search(context.Context, models.Track) ([]AudioCandidate, error)
 	Download(context.Context, AudioCandidate, string) error
 }
+
+func (c AudioCandidate) Valid() bool {
+	if !c.DownloadAllowed || strings.TrimSpace(c.License) == "" || c.Provider == "" || c.URL == "" {
+		return false
+	}
+	if c.Provider == "manifest" && filepath.IsAbs(c.URL) {
+		return true
+	}
+	u, err := url.Parse(c.URL)
+	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil
+}
+
 type progressKey struct{}
 type ProgressFunc func(received, total int64)
 
@@ -73,6 +86,9 @@ func (s SourceSet) Search(ctx context.Context, t models.Track) ([]AudioCandidate
 	for _, src := range s.Sources {
 		cs, err := src.Search(ctx, t)
 		if err != nil {
+			if errors.Is(err, ErrAmbiguous) || ctx.Err() != nil {
+				return nil, err
+			}
 			errs = append(errs, err)
 			continue
 		}
@@ -103,20 +119,31 @@ func (s SourceSet) Download(ctx context.Context, c AudioCandidate, out string) e
 
 func downloadHTTP(ctx context.Context, h *http.Client, raw, out string) error {
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
+	if err != nil {
 		return fmt.Errorf("audio source must use an HTTPS URL")
 	}
 	if h == nil {
-		h = &http.Client{Timeout: 30 * time.Minute}
+		h = defaultAudioClient
+	}
+	if err := validateAudioURL(u); err != nil {
+		return err
 	}
 	client := *h
+	if client.Timeout == 0 {
+		client.Timeout = defaultAudioClient.Timeout
+	}
+	transport := client.Transport
+	if transport == nil {
+		transport = defaultAudioTransport
+	}
+	client.Transport = audioTransport{base: transport}
 	previous := client.CheckRedirect
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 10 {
 			return fmt.Errorf("too many redirects")
 		}
-		if req.URL.Scheme != "https" {
-			return fmt.Errorf("audio redirect must remain HTTPS")
+		if err := validateAudioURL(req.URL); err != nil {
+			return err
 		}
 		if previous != nil {
 			return previous(req, via)

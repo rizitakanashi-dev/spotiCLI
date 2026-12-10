@@ -21,11 +21,17 @@ type Jamendo struct {
 
 func NewJamendo(id string, h *http.Client) *Jamendo {
 	if h == nil {
-		h = &http.Client{Timeout: 30 * time.Second}
+		h = defaultAudioClient
 	}
 	return &Jamendo{ClientID: id, HTTP: h, BaseURL: "https://api.jamendo.com/v3.0/tracks/"}
 }
 func (j *Jamendo) Search(ctx context.Context, t models.Track) ([]AudioCandidate, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	h := j.HTTP
+	if h == nil {
+		h = defaultAudioClient
+	}
 	if j.ClientID == "" {
 		return nil, nil
 	}
@@ -37,9 +43,9 @@ func (j *Jamendo) Search(ctx context.Context, t models.Track) ([]AudioCandidate,
 	if err != nil {
 		return nil, err
 	}
-	resp, err := j.HTTP.Do(req)
+	resp, err := h.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("Jamendo request failed")
+		return nil, fmt.Errorf("Jamendo request failed: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
@@ -86,13 +92,17 @@ func (j *Jamendo) Search(ctx context.Context, t models.Track) ([]AudioCandidate,
 		out = append(out, AudioCandidate{ID: r.ID, Provider: "jamendo", URL: r.URL, License: r.License, Attribution: r.Artist + " - " + r.Name + " (Jamendo)", DownloadAllowed: true})
 	}
 	if len(out) > 1 {
-		return nil, fmt.Errorf("ambiguous Jamendo recordings; provide an explicit licensed manifest mapping")
+		return nil, fmt.Errorf("ambiguous Jamendo recordings: %w", ErrAmbiguous)
 	}
 	return out, nil
 }
 func (j *Jamendo) Download(ctx context.Context, c AudioCandidate, out string) error {
-	if c.Provider != "jamendo" || !c.DownloadAllowed || c.License == "" {
+	if c.Provider != "jamendo" || !c.Valid() {
 		return ErrUnavailable
 	}
-	return downloadHTTP(ctx, &http.Client{Timeout: 30 * time.Minute}, c.URL, out)
+	h := j.HTTP
+	if h == nil {
+		h = defaultAudioClient
+	}
+	return downloadHTTP(ctx, h, c.URL, out)
 }
