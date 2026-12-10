@@ -23,8 +23,11 @@ func Probe(ctx context.Context, path string) (MediaInfo, error) {
 	if err != nil {
 		return MediaInfo{}, fmt.Errorf("ffprobe is required to validate audio; install ffmpeg")
 	}
-	b, err := exec.CommandContext(ctx, bin, "-v", "error", "-show_streams", "-show_format", "-of", "json", path).Output()
+	b, err := exec.CommandContext(ctx, bin, "-v", "error", "-protocol_whitelist", "file,pipe", "-show_streams", "-show_format", "-of", "json", path).Output()
 	if err != nil {
+		if ctx.Err() != nil {
+			return MediaInfo{}, ctx.Err()
+		}
 		return MediaInfo{}, fmt.Errorf("probe audio: %w", err)
 	}
 	var p struct {
@@ -84,6 +87,23 @@ func ValidateOutput(ctx context.Context, path string, o ConversionOptions) error
 	}
 	if o.Format == FormatMP3 && p.Container != "mp3" || o.Format == FormatM4A && !strings.Contains(p.Container, "m4a") {
 		return fmt.Errorf("incorrect output container %s", p.Container)
+	}
+	if o.Format == FormatMP3 && p.Bitrate > 0 {
+		target := o.Bitrate * 1000
+		if abs(p.Bitrate-target) > 20_000 {
+			return fmt.Errorf("output bitrate %d does not match target %d", p.Bitrate, target)
+		}
+	}
+	bin, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		return fmt.Errorf("ffmpeg is required to validate decoded audio; install ffmpeg")
+	}
+	b, err := exec.CommandContext(ctx, bin, "-v", "error", "-xerror", "-nostdin", "-protocol_whitelist", "file,pipe", "-i", path, "-map", "0:a:0", "-f", "null", "-").CombinedOutput()
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("decode output audio: %w: %s", err, strings.TrimSpace(string(b)))
 	}
 	return nil
 }

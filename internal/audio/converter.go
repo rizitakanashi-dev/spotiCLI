@@ -47,7 +47,7 @@ func (FFmpeg) Convert(ctx context.Context, input, output string, o ConversionOpt
 		}
 		return fmt.Errorf("ffmpeg is required for encoding/remuxing; install ffmpeg")
 	}
-	args := []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-n", "-i", input, "-map", "0:a:0", "-map_metadata", "0"}
+	args := []string{"-hide_banner", "-loglevel", "error", "-xerror", "-nostdin", "-n", "-protocol_whitelist", "file,pipe", "-i", input, "-map", "0:a:0", "-map_metadata", "0"}
 	if p.Artwork {
 		args = append(args, "-map", "0:v?", "-c:v", "copy", "-disposition:v:0", "attached_pic")
 	}

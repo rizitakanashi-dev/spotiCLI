@@ -22,6 +22,12 @@ func (m *Manager) Process(ctx context.Context, item Item, emit func(Event)) (str
 	if err := item.Options.Validate(""); err != nil {
 		return "", err
 	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if path, err := recoverPublication(ctx, item); err != nil || path != "" {
+		return path, err
+	}
 	if m.Source == nil {
 		return "", audio.ErrUnavailable
 	}
@@ -30,13 +36,19 @@ func (m *Manager) Process(ctx context.Context, item Item, emit func(Event)) (str
 	if err != nil {
 		return "", err
 	}
-	if len(candidates) == 0 {
+	var valid []audio.AudioCandidate
+	for _, candidate := range candidates {
+		if candidate.Valid() {
+			valid = append(valid, candidate)
+		}
+	}
+	if len(valid) == 0 {
 		return "", audio.ErrUnavailable
 	}
-	candidate := candidates[0]
-	if !candidate.DownloadAllowed || candidate.License == "" {
-		return "", audio.ErrUnavailable
+	if len(valid) > 1 {
+		return "", audio.ErrAmbiguous
 	}
+	candidate := valid[0]
 	dir := OutputFolder(item)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return "", err
@@ -48,6 +60,25 @@ func (m *Manager) Process(ctx context.Context, item Item, emit func(Event)) (str
 	}
 	input := filepath.Join(work, "source.part")
 	converted := filepath.Join(work, "encoded."+string(item.Options.Format))
+	defer func() {
+		_ = os.Remove(converted)
+		if _, err := os.Stat(input + ".etag"); os.IsNotExist(err) {
+			_ = os.RemoveAll(work)
+		}
+	}()
+	sourceKey := filepath.Join(work, "source.json")
+	previous, _ := os.ReadFile(sourceKey)
+	if string(previous) != candidate.URL {
+		if err := os.Remove(input); err != nil && !os.IsNotExist(err) {
+			return "", err
+		}
+		if err := os.Remove(input + ".etag"); err != nil && !os.IsNotExist(err) {
+			return "", err
+		}
+		if err := os.WriteFile(sourceKey, []byte(candidate.URL), 0600); err != nil {
+			return "", err
+		}
+	}
 	_ = os.Remove(converted)
 	emit(Event{Stage: "Downloading · " + candidate.Provider})
 	ctx = audio.WithProgress(ctx, func(n, total int64) {
@@ -88,17 +119,22 @@ func (m *Manager) Process(ctx context.Context, item Item, emit func(Event)) (str
 		name = fmt.Sprintf("%02d - %s", item.Position, name)
 	}
 	dest := filepath.Join(dir, name+"."+string(o.Format))
-	path, err := publish(converted, dest, item.Overwrite)
+	digest, err := fileDigest(ctx, converted)
 	if err != nil {
 		return "", err
 	}
-	provenance := struct {
-		Track   any                     `json:"track"`
-		Source  audio.AudioCandidate    `json:"source"`
-		Options audio.ConversionOptions `json:"options"`
-		Output  string                  `json:"output"`
-	}{item.Track, candidate, o, path}
-	if err := writeJSON(path+".json", provenance); err != nil {
+	record := provenance{Track: item.Track, Source: candidate, Options: o}
+	path, err := publishTracked(converted, dest, item.Overwrite, func(path string) error {
+		record.Output = path
+		return writeJSONAtomic(receiptPath(item), publication{Job: jobKey(item), Digest: digest, Provenance: record})
+	})
+	if err != nil {
+		return "", err
+	}
+	if err := syncDirectory(dir); err != nil {
+		return "", err
+	}
+	if err := writeJSONAtomic(path+".json", record); err != nil {
 		return "", fmt.Errorf("audio saved to %s but metadata write failed: %w", path, err)
 	}
 	_ = os.RemoveAll(work)

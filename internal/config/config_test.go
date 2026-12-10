@@ -32,3 +32,20 @@ func TestExpandHome(t *testing.T) {
 		t.Fatalf("got %q want %q", got, home)
 	}
 }
+
+func TestDefaultHomeUsesXDGConfigDirectory(t *testing.T) {
+	base := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", base)
+	want := filepath.Join(base, "spoticli")
+	if got := DefaultHome(); got != want {
+		t.Fatalf("config home = %s, want %s", got, want)
+	}
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(c.Home)
+	if err != nil || info.Mode().Perm() != 0700 {
+		t.Fatalf("config directory permissions: %v %v", info, err)
+	}
+}

@@ -165,3 +165,59 @@ func TestQueueSnapshotDoesNotExposeMutableTrackData(t *testing.T) {
 		t.Fatalf("snapshot changed live queue data: %+v", current)
 	}
 }
+
+func TestQueuePreventsDuplicateDispatchDuringCancellation(t *testing.T) {
+	st, err := storage.Open(filepath.Join(t.TempDir(), "q.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	started := make(chan struct{})
+	cancelled := make(chan struct{})
+	release := make(chan struct{})
+	var calls atomic.Int32
+	p := processorFunc(func(ctx context.Context, _ Item, _ func(Event)) (string, error) {
+		calls.Add(1)
+		close(started)
+		<-ctx.Done()
+		close(cancelled)
+		<-release
+		return "", ctx.Err()
+	})
+	q, err := NewQueue(st, p, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Add([]Item{{ID: "same"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Add([]Item{{ID: "same"}}); err == nil {
+		t.Fatal("duplicate job ID accepted")
+	}
+	q.Start(context.Background())
+	q.Start(context.Background())
+	defer q.Close()
+	defer close(release)
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("processor not started")
+	}
+	if err := q.Cancel("same"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-cancelled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("cancel did not reach processor")
+	}
+	if err := q.Retry(); err != nil {
+		t.Fatal(err)
+	}
+	if q.Snapshot()[0].Status != Cancelled || calls.Load() != 1 {
+		t.Fatal("retried an active cancelled worker")
+	}
+	if err := q.Remove("same"); err == nil {
+		t.Fatal("removed a still-active worker")
+	}
+}
