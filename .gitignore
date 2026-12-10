@@ -1,0 +1,10 @@
+/bin/
+/dist/
+*.db
+*.db-shm
+*.db-wal
+.env
+tokens.json
+coverage.out
+__pycache__/
+*.py[cod]
